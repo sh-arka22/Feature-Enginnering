@@ -47,7 +47,7 @@ HARD_PATTERNS = {
 }
 PLACEHOLDER = re.compile(
     r"(?i)^(change_?me|your_[a-z0-9_]*|<[^>]*>|\$\{?[a-z0-9_]+\}?|x{3,}|\*{3,}|\.{3}|none|null|"
-    r"redacted|placeholder|example|password|secret|dummy|test|str|bool|int|optional\[str\])$"
+    r"redacted|placeholder|example|password|pass|pw|secret|dummy|test|str|bool|int|optional\[str\])$"
 )
 CODE_LIKE = re.compile(r"(environ|getenv|\(|\[|\{|\bself\.|\bargs\.|\bcfg\.|\bsettings\.)")
 
