@@ -1,0 +1,66 @@
+# =====================================================================
+#  This repository is PUBLIC. Secrets and company data must never land here.
+#  Rule of thumb: code, SQL, the plan and research notes -> git.
+#                 credentials, extracts, profiles of real data -> your PC only.
+# =====================================================================
+
+# --- Secrets: never commit -------------------------------------------
+.env
+.env.*
+!.env.example
+*.pgpass
+pgpass.conf
+.pgpass
+secrets/
+credentials*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# --- Python environments & caches ------------------------------------
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+catboost_info/
+mlruns/
+
+# --- Data & outputs ---------------------------------------------------
+# Company data never leaves your PC. Olist practice data is CC BY-NC-SA
+# and is downloaded on demand by scripts/load_olist.py, so it is not
+# redistributed here either.
+data/
+outputs/
+plan/local/
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.parquet
+*.feather
+*.arrow
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.backup
+*.pkl
+*.joblib
+
+# --- Throwaway local PostgreSQL clusters ------------------------------
+.pgdata/
+pgdata/
+
+# --- OS / editor clutter ---------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
+.vscode/
+.idea/
