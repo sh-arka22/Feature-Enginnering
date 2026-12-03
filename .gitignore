@@ -5,18 +5,33 @@
 # =====================================================================
 
 # --- Secrets: never commit -------------------------------------------
+# Patterns are broad on purpose: a credentials file can be called company.env,
+# prod.env.local, .env_prod, .env~ (an editor backup), db_credentials.json or
+# client_secret.json, and none of them may reach this public repository.
+# scripts/check_secrets.py refuses the same names.
 .env
 .env.*
-!.env.example
-*.pgpass
-pgpass.conf
-.pgpass
-secrets/
-credentials*
+.env[-_~]*
+*.env
+*.env.*
+*.env[-_~]*
+.envrc
+env.txt
+database.ini
+*pgpass*
+*secret*
+*credential*
+*service-account*.json
+*service_account*.json
+*serviceaccount*.json
 *.pem
 *.key
 id_rsa*
 id_ed25519*
+# Exceptions (must come after the patterns they override): the public
+# template, and the scanner itself, whose name happens to contain "secret".
+!.env.example
+!scripts/check_secrets.py
 
 # --- Python environments & caches ------------------------------------
 .venv/

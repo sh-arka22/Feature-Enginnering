@@ -1,0 +1,55 @@
+CP2 edge-case verification · PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) · reader=fe_reader@localhost:5433/fe_edge_twin · fixtures: tests/fixtures/edge_cases.sql + edge_cases_extra.sql
+
+== A. Connection layer (src/fe/db.py)
+[PASS] A1 U00 malformed URL error leaks nothing: ValueError without any 3-character piece of the password (leaked=[]); original error suppressed
+[PASS] A2 U05 URL wins, bare aliases dropped: url -> alice@db.example:6543/sales; no-url file with HOST/PORT/PASSWORD -> u@localhost:5432/db (password set: False)
+[PASS] A3 C06 TLS options reach libpq: URL query + file aliases + PG* env parsed; options=/unknown keys refused; sslmode=require refused by a server without TLS; sslmode=disable connects
+[PASS] A4 U19 encodings and no interpolation: UTF-16 and ANSI files give a friendly 'save as UTF-8' error without the value; UTF-8 BOM parsed; ${...} kept literally
+[PASS] A4b U00/C06 query-key, multi-host and number errors leak nothing: no 4-character piece of any value in the three messages (['ok', 'ok', 'ok']); PGHOST list + one PGPORT accepted
+[PASS] A5 C05/U12 pooler fails closed: refused after 1 connect attempt(s): pooler message
+[PASS] A6 C11/C12 lock_timeout and TCP keepalives: lock_timeout=5s, keepalives_idle=30
+[PASS] A7 C05 readonly_engine guards + connect check: INSERT the role is allowed to do is refused as read-only; an engine without guards is refused on connect
+
+== B. Profile of schema edge while another session holds ACCESS EXCLUSIVE on edge.lock_me
+[PASS] B1 C11 locked table skipped, run finishes: exit 0 in 6.0s; lock_me locked=True; event: ['locked: estimate edge.lock_me: another session holds a conflicting lock (gave up after lock_timeout)']
+[PASS] B2 U21 unreadable tables and columns listed, not scanned: audit_log listed as not accessible; col_secret.secret_col listed, not scanned; public_col profiled
+[PASS] B3 C00/C09 partition constraint copies ignored: acct_txn -> acct orphans 0 (truth 0); 1 reading -> sensor check; no partition named in constraints/relationships
+[PASS] B4 C01/C10 planner estimates, ONLY, partition sizes: big_unanalyzed ~330,951 rows (planner, sampled); reading ~150,000 rows, 9,158,656 bytes; log_parent scanned 100 rows (ONLY), 0 duplicates
+[PASS] B4b R-est-rows exact counts after full scans; samples scaled by 100/pct: empty_t 0 rows (planner said 1.0); events_ts rows/day x span = 169,068 = 23,160 sampled rows x 100/13.6986
+[PASS] B5 C04/C13/C15/C14/U02 batched statements, no lost tables: wide_text 151/151, wide_num 251/251, odd_types 8/8 columns; per statement <= 57 entries, <= 8 DISTINCT, <= 8 percentile sorts
+[PASS] B6 C08/U09 default values policy: 1275 example values shown, all seen >= 5 times and <= 80 chars; no text min/max; bytea withheld; unique e-mails never shown
+[PASS] B7 C22 NULL is not a class; enum and citext typed: cancel_reason top=[{'value': 'price', 'count': 50, 'share': 1.0}] (shares over non-null); ticket.state is an enum target; team (citext) padded=500 (truth 500), variants=2
+[PASS] B8 C02/C16/C19 NULL keys and sampled children: redemption -> coupon: dupes 0, parent NULL keys 50 (truth 50), childless 0, 4 children each; reading -> sensor: 'one-to-many (seen in sample)'
+[PASS] B9 C20 name heuristics: no bare id, unique index, <entity>_id: purchase.customer_id -> customer.id found by convention with 3 orphans (truth 3); purchase.email -> customer.email via a unique index (name-only match, overlap probe {'probed': 400, 'matched': 400}); no 'id' pairs
+[PASS] B10 U15 dotted table names kept as tuples: edge.odd.name(sensor_id) -> edge.sensor(sensor_id): orphans 0
+[PASS] B11 C03/C17/U14/U17 temporal coverage on samples, infinity, TimeZone: events_idx: 365 days exact (truth 365), ~463 rows/day; events_ts: coverage not measured, still a time-series candidate; closed_at infinite=7 (truth 7); TimeZone=Etc/UTC
+[PASS] B12 C21/U18/U16/U13 empty tables, constants, NaN/Infinity, json duplicates: empty_t: 1 info flag; constant_f std 0, skew/kurtosis None; floats.f NaN 1, Inf 1, mean 251.5 (truth 251.5); odd_types duplicates 33 (truth 33)
+[PASS] B13 C12/R-checkpoint partial report appended per table: profile.partial.jsonl held 10 table line(s) for 10 finished table(s) mid-run (append-only, linear in the number of tables) and was removed once the final files were written
+
+== C. Values policies
+[PASS] C1 C08/C22 --redact hides every text-like value: no example values for citext/jsonb/inet/text[]/text/bytea (found []); enum ticket.state still shows classes
+[PASS] C2 C08 --show-values keeps the old behaviour: orm_1.name min='n1', 8 top values shown although each occurs once
+
+== D. ORM-style schema edge_extra (C18/C20/U08)
+[PASS] D1 C18/C20 one flag per look-alike name, capped pairs, audit columns ignored: 1 tenant_id flag, 10 pairs listed + note for 95 more; 0 checks against status_lookup; no flags for created_at/status/name
+[PASS] D2 U08 'entirely NULL' on a sample is confirmed or withdrawn: mostly_null: no non-null values (in a 10% block sample), but the full table has some: very sparse column; all_null: column is entirely NULL (confirmed on the full table)
+[PASS] D3 C18/C20 name-only candidates need overlapping values: book/film(title) -> genre(title): [{'probed': 100, 'matched': 0}, {'probed': 100, 'matched': 0}], not measured, no orphan flags (truth: 0 of 200 titles are genres)
+[PASS] D4 R-pass2 a failed pass 2 is reported, not shown as std 0: huge_values.x (|x - mean|^4 overflows float8): std=None, note='spread, shape and percentiles not measured: error: pass2 edge_extra.hu'
+
+== E. Interruptions (C12/U10)
+[PASS] E1 C12 Ctrl+C writes an INCOMPLETE report: exit 2; incomplete='interrupted (Ctrl+C)'; banner in markdown
+[PASS] E2 C12 one reconnect after a dropped connection: exit 0; ['reconnected once after a lost connection (the connection is closed)']; all 22 tables profiled
+[PASS] E3 C12 a session ended by an administrator is not resurrected: exit 2; incomplete='connection lost: terminating connection due to administrator command'
+[PASS] E4 U10 time budget stops cleanly: exit 2; incomplete='time budget exhausted: 22 table(s) not scanned'
+
+== F. Locks taken part-way through a table (C11 residual)
+[PASS] F1 C11 a lock taken mid-table or mid-run costs one lock_timeout per table: exit 0 in 6.5s; statements that waited for lock_timeout: [('orm_3', 5.0), ('book', 1.0)] (one per table); orm_3 skipped from its first top-values query; book keeps its column profile, its overlap probe found the lock and its temporal check was skipped
+
+== G. A schema without USAGE, and the SQL kit on this awkward database
+[PASS] G1 schema without USAGE listed, not scanned: exit 0; readable=False; note='no USAGE privilege on schema edge_nousage (ask for GRANT USAGE ON SCHEMA): listed, not scanned'; events=[]
+[PASS] G2 file 00 names schemas that cannot be used: schemas_not_usable='edge_nousage, Edge' psql:<stdin>:31: WARNING:  there is no transaction in progress
+psql:<stdin>:43: WARNING:  there is no transaction in progress
+[PASS] G3 SQL kit on fe_edge_twin (edge+edge_extra+edge_nousage): 262 statements, 0 errors, 0 aimed at edge_nousage, 0 block-sampled []
+[PASS] G3 SQL kit on fe_edge_twin (edge, sampled paths): 181 statements, 0 errors, 0 aimed at edge_nousage, 15 block-sampled []
+
+SUMMARY: 37/37 checks passed -> ALL PASSED

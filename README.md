@@ -43,14 +43,34 @@ exit test, never a vague "looks fine".
 ## Safety rules (inviolable, i.e. never to be broken)
 
 * **This repository is public.** Credentials, extracts, profiles and data dictionaries of
-  your company data stay on your PC; `.gitignore` enforces it and
-  `python scripts/check_secrets.py` must pass before every push.
+  your company data stay on your PC, and out of cloud-synced folders such as OneDrive (see
+  below); `.gitignore` enforces it for git and `python scripts/check_secrets.py` must pass
+  before every push.
 * **Every database session is read-only** with a statement timeout; heavy queries are
   sampled (`TABLESAMPLE`) and checked with `EXPLAIN` first.
 * **Fitted statistics are learnt on training folds only** (pipelines inside
   cross-validation), and temporal features are built at an explicit cutoff date.
 
 ## Quick start (once CP2 lands)
+
+Before you install, three checks save a confusing afternoon:
+
+* **Python 3.12 or newer.** The pinned numpy 2.5.x publishes nothing for older versions, so
+  `pip install -r requirements.txt` fails on 3.11.
+* **On Windows, use 64-bit x64 Python (`win_amd64`).** lightgbm, psycopg-binary and pyarrow
+  publish no Windows-on-ARM (`win_arm64`) wheels, so on an ARM laptop (Snapdragon / Copilot+ PC)
+  install the x64 build of Python from python.org; Windows runs it under emulation.
+  `python -c "import sysconfig; print(sysconfig.get_platform())"` must print `win-amd64`
+  (a native ARM build prints `win-arm64`). Do not use `platform.machine()` for this: it reports
+  the processor, so it says `ARM64` even for a correctly installed x64 Python.
+* **Keep `.env`, `outputs/` and `.venv` out of OneDrive.** Windows often backs up Desktop,
+  Documents and Pictures to OneDrive, which uploads every file in them to the cloud.
+  `.gitignore` only speaks to git, so OneDrive would still upload your credentials and
+  unredacted profiles (and churn through thousands of venv files). Clone the repository
+  outside any synced folder (for example `C:\dev\Feature-Enginnering`). If it must stay inside
+  OneDrive, keep the secrets, outputs and venv elsewhere; in PowerShell:
+  `py -m venv "$env:LOCALAPPDATA\fe\venv"`, and run the profiler with
+  `--env-file "$env:LOCALAPPDATA\fe\.env" --out "$env:LOCALAPPDATA\fe\outputs"`.
 
 ```bash
 python -m venv .venv
@@ -62,3 +82,27 @@ python -m venv .venv
 
 On Windows PowerShell use `.venv\Scripts\pip install -r requirements.txt`, then copy
 `.env.example` to `.env` and fill in your connection details.
+
+## Profiling a large or shared database
+
+The profiler (`python scripts/profile_db.py --env-file .env --out outputs/`) and the SQL kit in
+`sql/profiling/` are built to be polite guests on someone else's server:
+
+* **Big tables are sampled.** A table estimated above 1,000,000 rows (`--sample-threshold`,
+  or `fe.sample_threshold` in the SQL kit) is read as a repeatable block sample of about
+  200,000 rows (`--sample-rows` / `fe.sample_rows`). Everything measured on a sample is
+  labelled as such in the report, with estimates scaled up and lower bounds called lower bounds.
+* **Sorting spills to disk.** Each `DISTINCT` and percentile sorts its rows, and sorts larger than
+  `work_mem` write temporary files on the server. The report shows `work_mem` and
+  `temp_file_limit`; if the limit is unlimited, ask your DBA for
+  `ALTER ROLE <your_role> SET temp_file_limit = '2GB'` so no single query can fill the disk.
+* **Nobody waits for you.** Every session has `lock_timeout = 5s`; a table another session has
+  locked is skipped and listed, never queued behind.
+* **What you may not read is listed, not attempted.** Tables without `SELECT`, columns without
+  column privileges and schemas without `USAGE` appear in a "Not accessible or skipped" section.
+* **Interruptions are safe.** Progress is checkpointed table by table in `profile.partial.jsonl`;
+  Ctrl+C, a lost connection or `--max-minutes` produce a report marked INCOMPLETE (exit code 2).
+* **Example values are minimised by default.** Only values seen at least 5 times are shown
+  (`--min-value-count`), never free-text minima or maxima, never binary data. `--redact` hides
+  every non-numeric, non-date, non-category value; `--show-values` restores everything for
+  practice data such as Olist.

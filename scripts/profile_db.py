@@ -3,7 +3,9 @@
     python scripts/profile_db.py --env-file .env
     python scripts/profile_db.py --env-file .env --schemas sales,crm --redact
 
-Writes outputs/profile_<db>_<timestamp>/profile.md and profile.json (gitignored).
+Writes outputs/profile_<db>_<timestamp>/profile.md and profile.json (gitignored). While it
+runs, profile.partial.jsonl in the same folder grows by one line per finished table, so a crash
+still leaves what was measured.
 """
 
 import sys

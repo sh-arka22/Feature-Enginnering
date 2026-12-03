@@ -14,19 +14,20 @@ CP2 verification · PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) · reader=f
 
 == 2. Every profiling SQL file (and every generated statement) as a read-only user
    00_session_safety.sql: ok (1 result set(s))
-   01_inventory.sql: ok (2 result set(s))
+   01_inventory.sql: ok (3 result set(s))
    02_columns_and_pg_stats.sql: ok (1 result set(s))
    03_constraints_and_keys.sql: ok (2 result set(s))
-   04_candidate_join_keys.sql: ok (1 result set(s))
-   05_generate_column_profiles.sql: generated 96 statements, 96 ran, 0 errors
+   04_candidate_join_keys.sql: ok (3 result set(s))
+   05_generate_column_profiles.sql: generated 24 statements, 24 ran, 0 errors
    06_generate_relationship_checks.sql: generated 7 statements, 7 ran, 0 errors
    07_generate_temporal_coverage.sql: generated 8 statements, 8 ran, 0 errors
    08_candidate_targets.sql: ok (1 result set(s))
-[PASS] 2 SQL files: 9 files, 117 statements executed, 0 errors
+[PASS] 2 SQL files: 9 files, 45 statements executed, 0 errors
 
 == 3. Profiler coverage
+   profile written to outputs/cp2_profile_1x0a7akh/profile_olist_twin_20261203_101542 (exit code 0)
    columns in scope=52, profiled=52, missing=[]
-   events=[], flags=26, targets=20, relationships measured=7, runtime=13.6s
+   events=[], flags=22, targets=20, relationships measured=7, runtime=8.1s
 [PASS] 3 profiler coverage: 100% of columns profiled, 0 timeouts/errors
 
 == 4. Safety guards
@@ -36,6 +37,6 @@ CP2 verification · PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) · reader=f
 [PASS] 4a read-only guard: INSERT, CREATE and UPDATE all refused for the owner role
 [PASS] 4b timeout guard: pg_sleep(3) cancelled at 500 ms: canceling statement due to statement timeout
 [PASS] 4c sandbox guard: Refusing to write to 'postgres': sandbox database names must end in '_twin'.
-[PASS] 4d no secrets in output: password substrings found: False; check_secrets on profile output: Secret scan clean (/home/user/Feature-Enginnering/outputs/cp2_profile_2vu7j8c_).
+[PASS] 4d no secrets in output: password substrings found: False; check_secrets on profile output: Secret scan clean (outputs/cp2_profile_1x0a7akh).
 
 SUMMARY: 7/7 criteria passed -> CHECKPOINT 2 PASSED

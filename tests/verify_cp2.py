@@ -11,7 +11,9 @@ Criteria (from plan/BUILD_PLAN.md):
      even for the OWNER role (which does have write privileges); plus the timeout
      guard, the sandbox-name guard and the no-password-in-output guarantees.
 
-Requires psql on PATH for criterion 2. Writes tests/logs/cp2_verification.log.
+Requires psql on PATH for criterion 2. Writes tests/logs/cp2_verification.log; every path in it
+is relative to the repository (an absolute path would reveal the user name of whoever ran it).
+Edge cases (partitions, locks, NULL keys, NaN, wide tables ...) are proved by tests/verify_cp2_edges.py.
 """
 
 from __future__ import annotations
@@ -76,6 +78,11 @@ def criterion_1(reader, data_dir: Path) -> None:
     verdict("1 row counts", all_ok and orders == 99_441, f"9/9 tables match; orders = {orders:,}")
 
 
+def rel(path: Path) -> str:
+    """A path relative to the repository root, for commands and logs."""
+    return str(Path(path).resolve().relative_to(ROOT))
+
+
 def psql_env(settings) -> dict:
     env = dict(os.environ, PGHOST=settings.host, PGPORT=str(settings.port), PGDATABASE=settings.dbname,
                PGUSER=settings.user)
@@ -94,7 +101,7 @@ def criterion_2(reader) -> None:
     for f in files:
         if "generate" in f.name:
             # -0 = record separator NUL (one generated statement per record); -z would be the FIELD separator.
-            gen = subprocess.run(base + ["-tA", "-0", "-f", str(f)], capture_output=True, text=True, env=env)
+            gen = subprocess.run(base + ["-tA", "-0", "-f", rel(f)], capture_output=True, text=True, env=env, cwd=ROOT)
             if gen.returncode:
                 total_errors += 1
                 log(f"   {f.name}: GENERATOR ERROR {gen.stderr.strip()[:300]}")
@@ -102,7 +109,7 @@ def criterion_2(reader) -> None:
             stmts = [s.strip() for s in gen.stdout.split("\0") if s.strip()]
             errs = 0
             for s in stmts:
-                run = subprocess.run(base + ["-c", s], capture_output=True, text=True, env=env)
+                run = subprocess.run(base + ["-c", s], capture_output=True, text=True, env=env, cwd=ROOT)
                 executed += 1
                 if run.returncode:
                     errs += 1
@@ -110,7 +117,7 @@ def criterion_2(reader) -> None:
             total_errors += errs
             log(f"   {f.name}: generated {len(stmts)} statements, {len(stmts) - errs} ran, {errs} errors")
         else:
-            run = subprocess.run(base + ["-f", str(f)], capture_output=True, text=True, env=env)
+            run = subprocess.run(base + ["-f", rel(f)], capture_output=True, text=True, env=env, cwd=ROOT)
             executed += 1
             rows = sum(1 for line in run.stdout.splitlines() if line.strip().startswith("(") and "row" in line)
             if run.returncode:
@@ -123,11 +130,14 @@ def criterion_2(reader) -> None:
 
 def criterion_3(reader_env_file: str, reader) -> Path:
     log("\n== 3. Profiler coverage")
-    out = Path(tempfile.mkdtemp(prefix="cp2_profile_", dir=ROOT / "outputs" if (ROOT / "outputs").exists() else None))
+    (ROOT / "outputs").mkdir(exist_ok=True)  # gitignored
+    out = Path(tempfile.mkdtemp(prefix="cp2_profile_", dir=ROOT / "outputs"))
     t0 = time.perf_counter()
-    profile_main(["--env-file", reader_env_file, "--out", str(out)])
+    rc = profile_main(["--env-file", reader_env_file, "--out", str(out)])
     elapsed = time.perf_counter() - t0
-    report = json.loads(next(out.rglob("profile.json")).read_text(encoding="utf-8"))
+    report_path = next(out.rglob("profile.json"))
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    log(f"   profile written to {rel(report_path.parent)} (exit code {rc})")
     profiled = {(t["schema"], t["table"], c["name"]) for t in report["tables"] for c in t.get("columns", []) if "profile" in c}
     with connect_readonly(reader) as conn:
         expected = set(conn.execute(
@@ -138,7 +148,7 @@ def criterion_3(reader_env_file: str, reader) -> Path:
     log(f"   columns in scope={len(expected)}, profiled={len(expected & profiled)}, missing={sorted(missing)}")
     log(f"   events={report['events']}, flags={len(report['quality_flags'])}, targets={len(report['candidate_targets'])}, "
         f"relationships measured={len(report['relationships'])}, runtime={elapsed:.1f}s")
-    verdict("3 profiler coverage", cov == 1.0 and not report["events"],
+    verdict("3 profiler coverage", cov == 1.0 and not report["events"] and rc == 0 and not report.get("incomplete"),
             f"{cov:.0%} of columns profiled, {len(report['events'])} timeouts/errors")
     return out
 
@@ -184,8 +194,8 @@ def criterion_4(owner, reader, profile_dir: Path) -> None:
     texts = [repr(owner), repr(reader), owner.describe(), reader.describe()]
     texts += [p.read_text(encoding="utf-8") for p in profile_dir.rglob("*") if p.is_file()]
     leaked = any(secret in text for secret in secrets for text in texts)
-    scan = subprocess.run([sys.executable, str(ROOT / "scripts" / "check_secrets.py"), str(profile_dir)],
-                          capture_output=True, text=True)
+    scan = subprocess.run([sys.executable, rel(ROOT / "scripts" / "check_secrets.py"), rel(profile_dir)],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT)
     verdict("4d no secrets in output", not leaked and scan.returncode == 0,
             f"password substrings found: {leaked}; check_secrets on profile output: {scan.stdout.strip()}")
 

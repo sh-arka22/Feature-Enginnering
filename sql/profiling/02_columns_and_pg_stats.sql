@@ -16,8 +16,12 @@
 --                      class balance for categorical columns.
 --   order_correlation  +1/-1 means rows are physically stored in this column's
 --                      order (typical for ids and timestamps of append-only tables).
+--   can_select         FALSE for a column you may write but not read (e.g. an
+--                      INSERT-only audit table): listed so you know it exists,
+--                      but pg_stats hides its statistics and files 05-07 skip it.
+--                      Columns you hold no right on at all are not listed.
 -- CAVEATS: estimates come from a sample and are only as fresh as the last
--- ANALYZE (see 01_inventory). Columns you lack SELECT rights on are invisible.
+-- ANALYZE (see 01_inventory).
 -- ---------------------------------------------------------------------
 
 WITH scope AS (
@@ -30,6 +34,7 @@ SELECT col.table_schema                              AS schema_name,
        col.column_name,
        col.data_type,
        col.is_nullable,
+       has_column_privilege(cls.oid, col.column_name, 'SELECT') AS can_select,
        round(st.null_frac::numeric, 4)               AS null_frac,
        (CASE WHEN st.n_distinct < 0 THEN -st.n_distinct * greatest(cls.reltuples, 0)
              ELSE st.n_distinct END)::bigint         AS est_distinct,
