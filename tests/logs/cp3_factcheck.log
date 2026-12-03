@@ -1,0 +1,21 @@
+CP3 executable fact-check · scikit-learn 1.9.1, pandas 3.1.2, lightgbm 4.7.0, tsfresh 0.21.2, adbc-driver-postgresql 1.13.0, connectorx 0.4.6
+[PASS] TargetEncoder cross-fits only inside fit_transform (scikit-learn >= 1.3) :: fit_transform != fit().transform on training data (max diff 0.0587); cross-fitted only in fit_transform
+[PASS] TunedThresholdClassifierCV exists (scikit-learn >= 1.5) :: importable in scikit-learn 1.9.1
+[PASS] KBinsDiscretizer defaults in 1.9: quantile strategy, averaged_inverted_cdf, subsample 200,000 :: quantile_method='averaged_inverted_cdf', subsample=200000, strategy='quantile'
+[PASS] TimeSeriesSplit gap parameter leaves rows unused between train and test :: first split train ends 2, test starts 5 (gap of 2 rows)
+[PASS] TimeSeriesSplit on a stacked panel mixes future into training :: on a panel sorted by series, train max day 7 >= test min day 0: future leaks into training
+[PASS] GBDTs route missing values natively (no imputation needed) :: LightGBM routes NaN natively: P(y|NaN)=0.89, P(y|0)=0.01
+[PASS] Log-target back-transform estimates the median, not the mean :: log-target back-transform predicts 1.005: median 0.994, mean 1.643 (retransformation bias)
+[PASS] Monotonic feature transforms leave tree ensembles essentially unchanged :: tree predictions with raw vs log feature correlate at 1.0000
+[PASS] RANGE with interval offsets gives a true calendar window, excluding the current day :: sums=[None, 1, None]
+[PASS] GROUPS frames + EXCLUDE GROUP see only earlier peer groups :: counts=[0, 0, 2, 1]
+[PASS] date_bin (PG14+) buckets timestamps to arbitrary strides :: 2024-01-01 10:30:00
+[PASS] regr_slope gives a per-entity linear trend :: slope=2.0
+[PASS] pg_read_all_data predefined role exists (PG14+) :: found=1
+[PASS] extract(epoch FROM a - b)/86400 gives elapsed days :: 2.5000000000000000
+[PASS] joining two child tables at once multiplies rows (fan-out) :: order_items=112,650; orders x items x payments=117,601 (+4,951 duplicated rows would inflate SUM features)
+[PASS] TABLESAMPLE ... REPEATABLE returns the same sample on an unchanged table :: 11756 == 11756
+[PASS] ADBC returns numeric as string unless cast to float8 :: numeric -> extension<arrow.opaque[storage_type=string, type_name=numeric, vendor_name=PostgreSQL]>, numeric::float8 -> double
+[PASS] ConnectorX returns timestamptz as naive UTC :: timestamptz returned as Timestamp('2024-06-01 10:00:00') (naive, UTC)
+[PASS] tsfresh comprehensive settings give roughly 780 features per channel :: 783 features for one channel (note says about 780)
+SUMMARY: 19/19 executable claims confirmed
