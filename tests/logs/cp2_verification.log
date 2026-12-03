@@ -1,0 +1,41 @@
+CP2 verification · PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) · reader=fe_reader@localhost:5433/olist_twin · owner=fe_owner@localhost:5433/olist_twin
+
+== 1. Row counts: CSV vs PostgreSQL
+   customers                            csv=   99,441 table=   99,441 ok
+   sellers                              csv=    3,095 table=    3,095 ok
+   product_category_name_translation    csv=       71 table=       71 ok
+   products                             csv=   32,951 table=   32,951 ok
+   orders                               csv=   99,441 table=   99,441 ok
+   order_items                          csv=  112,650 table=  112,650 ok
+   order_payments                       csv=  103,886 table=  103,886 ok
+   order_reviews                        csv=   99,224 table=   99,224 ok
+   geolocation                          csv=1,000,163 table=1,000,163 ok
+[PASS] 1 row counts: 9/9 tables match; orders = 99,441
+
+== 2. Every profiling SQL file (and every generated statement) as a read-only user
+   00_session_safety.sql: ok (1 result set(s))
+   01_inventory.sql: ok (2 result set(s))
+   02_columns_and_pg_stats.sql: ok (1 result set(s))
+   03_constraints_and_keys.sql: ok (2 result set(s))
+   04_candidate_join_keys.sql: ok (1 result set(s))
+   05_generate_column_profiles.sql: generated 96 statements, 96 ran, 0 errors
+   06_generate_relationship_checks.sql: generated 7 statements, 7 ran, 0 errors
+   07_generate_temporal_coverage.sql: generated 8 statements, 8 ran, 0 errors
+   08_candidate_targets.sql: ok (1 result set(s))
+[PASS] 2 SQL files: 9 files, 117 statements executed, 0 errors
+
+== 3. Profiler coverage
+   columns in scope=52, profiled=52, missing=[]
+   events=[], flags=26, targets=20, relationships measured=7, runtime=13.6s
+[PASS] 3 profiler coverage: 100% of columns profiled, 0 timeouts/errors
+
+== 4. Safety guards
+   owner write attempt -> cannot execute INSERT in a read-only transaction
+   owner write attempt -> cannot execute CREATE TABLE in a read-only transaction
+   owner write attempt -> cannot execute UPDATE in a read-only transaction
+[PASS] 4a read-only guard: INSERT, CREATE and UPDATE all refused for the owner role
+[PASS] 4b timeout guard: pg_sleep(3) cancelled at 500 ms: canceling statement due to statement timeout
+[PASS] 4c sandbox guard: Refusing to write to 'postgres': sandbox database names must end in '_twin'.
+[PASS] 4d no secrets in output: password substrings found: False; check_secrets on profile output: Secret scan clean (/home/user/Feature-Enginnering/outputs/cp2_profile_2vu7j8c_).
+
+SUMMARY: 7/7 criteria passed -> CHECKPOINT 2 PASSED
