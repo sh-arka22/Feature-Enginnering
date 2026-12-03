@@ -1,0 +1,10 @@
+CP2 edge cases · server_encoding=SQL_ASCII · events recorded: 2
+   event: error: pass1 fe_edge.child column tags: UndefinedFunction: could not identify an equality operator for type json[]
+   event: error: pass2 fe_edge.child column huge: NumericValueOutOfRange: value out of range: overflow
+[PASS] 1 json[] column isolated: tags profiled=False, others profiled
+[PASS] 2 overflow isolated to one column: huge: min=2.0, skewness=None; amount skewness=0.0
+[PASS] 3 NULLs in a UNIQUE parent are not duplicates: parent_key_duplicates=0, cardinality=one-to-many
+[PASS] 4 enum shortlisted as classification target: classification targets=['fe_edge.child.code', 'fe_edge.child.status', 'fe_edge.parent.label']
+[PASS] 5 partitioned table sized from its partitions and sampled: approx_rows=5000.0, sampled=True
+[PASS] 6 no bytes anywhere in the report: server_encoding=SQL_ASCII
+SUMMARY: 6/6 edge cases passed

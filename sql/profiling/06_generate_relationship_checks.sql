@@ -12,6 +12,7 @@
 --   max/avg_children_per_parent  1 => one-to-one; > 1 => one-to-many
 --   parent_key_duplicates    > 0 means the "parent" key is not unique, so the
 --                            join is MANY-TO-MANY: aggregate before joining!
+--                            (NULL keys are ignored: UNIQUE permits many NULLs.)
 --
 -- Covers declared single-column FOREIGN KEYs plus undeclared candidates whose
 -- names match exactly and whose parent side is a single-column PK/UNIQUE key
@@ -69,7 +70,7 @@ SELECT format(
     '(SELECT count(*) FROM child WHERE k IS NULL) AS child_null_keys, '
     '(SELECT count(*) FROM child c WHERE c.k IS NOT NULL AND NOT EXISTS (SELECT 1 FROM parent p WHERE p.k = c.k)) AS orphan_child_rows, '
     '(SELECT count(*) FROM parent) AS parent_rows, '
-    '(SELECT count(*) - count(DISTINCT k) FROM parent) AS parent_key_duplicates, '
+    '(SELECT count(k) - count(DISTINCT k) FROM parent) AS parent_key_duplicates, '
     '(SELECT count(*) FROM parent p WHERE NOT EXISTS (SELECT 1 FROM per_parent c WHERE c.k = p.k)) AS childless_parents, '
     '(SELECT max(n) FROM per_parent) AS max_children_per_parent, '
     '(SELECT round(avg(n), 3) FROM per_parent) AS avg_children_per_parent',

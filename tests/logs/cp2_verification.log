@@ -26,7 +26,7 @@ CP2 verification · PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) · reader=f
 
 == 3. Profiler coverage
    columns in scope=52, profiled=52, missing=[]
-   events=[], flags=26, targets=20, relationships measured=7, runtime=13.6s
+   events=[], flags=26, targets=20, relationships measured=7, runtime=11.1s
 [PASS] 3 profiler coverage: 100% of columns profiled, 0 timeouts/errors
 
 == 4. Safety guards
@@ -36,6 +36,6 @@ CP2 verification · PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) · reader=f
 [PASS] 4a read-only guard: INSERT, CREATE and UPDATE all refused for the owner role
 [PASS] 4b timeout guard: pg_sleep(3) cancelled at 500 ms: canceling statement due to statement timeout
 [PASS] 4c sandbox guard: Refusing to write to 'postgres': sandbox database names must end in '_twin'.
-[PASS] 4d no secrets in output: password substrings found: False; check_secrets on profile output: Secret scan clean (/home/user/Feature-Enginnering/outputs/cp2_profile_2vu7j8c_).
+[PASS] 4d no secrets in output: password substrings found: False; check_secrets on profile output: Secret scan clean (/tmp/cp2_profile_yg1u6gfh).
 
 SUMMARY: 7/7 criteria passed -> CHECKPOINT 2 PASSED

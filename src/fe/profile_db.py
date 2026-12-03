@@ -88,6 +88,7 @@ class Profiler:
         self.top_k = top_k
         self.redact = redact
         self.events: list[str] = []
+        self.last_failure: str | None = None
 
     # ----------------------------------------------------------- helpers
     def rows(self, query: sql.Composable | str, params: Any = None) -> list[dict]:
@@ -95,14 +96,49 @@ class Profiler:
             cur.execute(query, params)
             return cur.fetchall() if cur.description else []
 
-    def safe_rows(self, label: str, query: sql.Composable | str, params: Any = None) -> list[dict] | None:
+    def safe_rows(self, label: str, query: sql.Composable | str, params: Any = None, *,
+                  record: bool = True) -> list[dict] | None:
+        """Run a query; on timeout or error, note it (unless ``record`` is False) and return None."""
+        self.last_failure = None
         try:
             return self.rows(query, params)
         except psycopg.errors.QueryCanceled:
-            self.events.append(f"timeout: {label}")
+            self.last_failure = f"timeout: {label}"
         except psycopg.Error as exc:
-            self.events.append(f"error: {label}: {type(exc).__name__}: {str(exc).strip().splitlines()[0]}")
+            self.last_failure = f"error: {label}: {type(exc).__name__}: {str(exc).strip().splitlines()[0]}"
+        if record:
+            self.events.append(self.last_failure)
         return None
+
+    def aggregate(self, label: str, groups: list[tuple[str, list[sql.Composable]]], src: sql.Composable) -> dict | None:
+        """One SELECT of many aggregates, degrading gracefully to one SELECT per column.
+
+        Profiling a table in a single scan is fast, but a single bad expression (a
+        type without equality, a float overflow) or a timeout would then lose the
+        whole table. On failure we retry column by column so that only the
+        offending column goes unprofiled. After a per-column *timeout* we stop,
+        because the table is evidently too heavy and every retry would wait the
+        full timeout again.
+        """
+        def select(exprs: list[sql.Composable]) -> sql.Composed:
+            return sql.SQL("SELECT {} FROM {}").format(sql.SQL(", ").join(exprs), src)
+
+        everything = [sql.SQL("count(*) AS n_rows")] + [e for _, exprs in groups for e in exprs]
+        got = self.safe_rows(label, select(everything), record=False)
+        if got:
+            return got[0]
+        if len(groups) <= 1:
+            self.events.append(self.last_failure)
+            return None
+        merged: dict[str, Any] = {}
+        for name, exprs in groups:
+            part = self.safe_rows(f"{label} column {name}", select([sql.SQL("count(*) AS n_rows")] + exprs))
+            if part:
+                merged.update(part[0])
+            elif self.last_failure and self.last_failure.startswith("timeout"):
+                self.events.append(f"skipped remaining columns of {label} after a timeout")
+                break
+        return merged or None
 
     @staticmethod
     def tref(schema: str, table: str) -> sql.Composed:
@@ -126,7 +162,13 @@ class Profiler:
     def inventory(self) -> list[dict]:
         return self.rows("""
             SELECT n.nspname AS schema, c.relname AS table, c.relkind::text AS relkind,
-                   c.reltuples::float8 AS approx_rows, pg_total_relation_size(c.oid) AS total_bytes,
+                   CASE WHEN c.relkind = 'p'   -- a partitioned parent stores no rows; sum its leaf partitions
+                        THEN (SELECT coalesce(sum(greatest(pc.reltuples, 0)), 0)::float8
+                                FROM pg_partition_tree(c.oid) pt JOIN pg_class pc ON pc.oid = pt.relid WHERE pt.isleaf)
+                        ELSE c.reltuples::float8 END AS approx_rows,
+                   CASE WHEN c.relkind = 'p'
+                        THEN (SELECT coalesce(sum(pg_total_relation_size(pt.relid)), 0) FROM pg_partition_tree(c.oid) pt)
+                        ELSE pg_total_relation_size(c.oid) END AS total_bytes,
                    greatest(st.last_analyze, st.last_autoanalyze) AS last_analyzed,
                    obj_description(c.oid, 'pg_class') AS comment,
                    EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'p') AS has_pk
@@ -142,7 +184,7 @@ class Profiler:
             SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS full_type,
                    CASE WHEN t.typcategory = 'A' THEN 'ARRAY' ELSE
                         coalesce(ic.data_type, format_type(a.atttypid, NULL)) END AS data_type,
-                   NOT a.attnotnull AS nullable, a.attnum AS position,
+                   NOT a.attnotnull AS nullable, a.attnum AS position, t.typtype = 'e' AS is_enum,
                    col_description(a.attrelid, a.attnum) AS comment
             FROM pg_attribute a
             JOIN pg_class c ON c.oid = a.attrelid
@@ -167,17 +209,21 @@ class Profiler:
         src = sql.SQL("{}{}").format(self.tref(schema, table), sample)
 
         # Pass 1: counts, distincts, ranges, means, text hygiene, temporal spans.
-        exprs: list[sql.Composable] = [sql.SQL("count(*) AS n_rows")]
+        groups: list[tuple[str, list[sql.Composable]]] = []
         for i, c in enumerate(cols):
             col, dtype = sql.Identifier(c["name"]), c["data_type"]
             a = lambda suffix: sql.Identifier(f"c{i}_{suffix}")  # noqa: E731
+            exprs: list[sql.Composable] = []
+            groups.append((c["name"], exprs))
             exprs.append(sql.SQL("count({}) AS {}").format(col, a("nn")))
             if dtype not in NO_EQUALITY:
                 exprs.append(sql.SQL("count(DISTINCT {}) AS {}").format(col, a("nd")))
             if dtype in NUMERIC:
                 x = sql.SQL("{}::float8").format(col)
                 exprs += [sql.SQL("min({}) AS {}").format(x, a("min")), sql.SQL("max({}) AS {}").format(x, a("max")),
-                          sql.SQL("avg({}) AS {}").format(x, a("mean")),
+                          # avg(float8) also accumulates x^2 internally and overflows near 1e154;
+                          # numeric averaging does not.
+                          sql.SQL("avg({}::numeric)::float8 AS {}").format(col, a("mean")),
                           sql.SQL("count(*) FILTER (WHERE {} = 0) AS {}").format(col, a("zero")),
                           sql.SQL("count(*) FILTER (WHERE {} < 0) AS {}").format(col, a("neg"))]
             elif dtype in TEXT:
@@ -195,32 +241,30 @@ class Profiler:
                           sql.SQL("count(DISTINCT {}::date) AS {}").format(col, a("days"))]
             elif dtype in BOOLEAN:
                 exprs.append(sql.SQL("count(*) FILTER (WHERE {}) AS {}").format(col, a("true")))
-        r1 = self.safe_rows(f"pass1 {schema}.{table}", sql.SQL("SELECT {} FROM {}").format(sql.SQL(", ").join(exprs), src))
+        r1 = self.aggregate(f"pass1 {schema}.{table}", groups, src)
         if not r1:
             t["profiled"] = False
             return
-        r1 = r1[0]
         n = r1["n_rows"]
         t["profiled"], t["rows_scanned"] = True, n
 
         # Pass 2: central moments around pass-1 means, plus percentiles.
-        p2: list[sql.Composable] = []
+        p2: list[tuple[str, list[sql.Composable]]] = []
         for i, c in enumerate(cols):
-            if c["data_type"] in NUMERIC and r1.get(f"c{i}_nn"):
+            if c["data_type"] in NUMERIC and r1.get(f"c{i}_nn") and r1.get(f"c{i}_mean") is not None:
                 col, mu = sql.Identifier(c["name"]), r1[f"c{i}_mean"]
                 d = sql.SQL("({}::float8 - {})").format(col, sql.Literal(mu))
-                p2 += [sql.SQL("avg(power({}, 2)) AS {}").format(d, sql.Identifier(f"c{i}_m2")),
+                p2.append((c["name"], [sql.SQL("avg(power({}, 2)) AS {}").format(d, sql.Identifier(f"c{i}_m2")),
                        sql.SQL("avg(power({}, 3)) AS {}").format(d, sql.Identifier(f"c{i}_m3")),
                        sql.SQL("avg(power({}, 4)) AS {}").format(d, sql.Identifier(f"c{i}_m4")),
                        sql.SQL("percentile_cont({}::float8[]) WITHIN GROUP (ORDER BY {}::float8) AS {}").format(
-                           sql.Literal(PERCENTILES), col, sql.Identifier(f"c{i}_pct"))]
-        r2 = {}
-        if p2:
-            got = self.safe_rows(f"pass2 {schema}.{table}", sql.SQL("SELECT {} FROM {}").format(sql.SQL(", ").join(p2), src))
-            r2 = got[0] if got else {}
+                           sql.Literal(PERCENTILES), col, sql.Identifier(f"c{i}_pct"))]))
+        r2 = (self.aggregate(f"pass2 {schema}.{table}", p2, src) or {}) if p2 else {}
 
         for i, c in enumerate(cols):
             g = lambda k: r1.get(f"c{i}_{k}")  # noqa: E731
+            if f"c{i}_nn" not in r1:  # this column failed in the per-column fallback
+                continue
             nn = g("nn") or 0
             prof: dict[str, Any] = {"non_null": nn, "null_rate": round(1 - nn / n, 6) if n else None,
                                     "distinct": g("nd")}
@@ -330,7 +374,7 @@ class Profiler:
                        (SELECT count(*) FROM child c WHERE c.k IS NOT NULL
                           AND NOT EXISTS (SELECT 1 FROM parent p WHERE p.k = c.k)) AS orphan_child_rows,
                        (SELECT count(*) FROM parent) AS parent_rows,
-                       (SELECT count(*) - count(DISTINCT k) FROM parent) AS parent_key_duplicates,
+                       (SELECT count(k) - count(DISTINCT k) FROM parent) AS parent_key_duplicates,
                        (SELECT count(*) FROM parent p WHERE NOT EXISTS (SELECT 1 FROM per_parent c WHERE c.k = p.k)) AS childless_parents,
                        (SELECT max(n) FROM per_parent) AS max_children_per_parent,
                        (SELECT avg(n)::float8 FROM per_parent) AS avg_children_per_parent
@@ -340,6 +384,8 @@ class Profiler:
             rec = {"relationship": label, "origin": origin, "child_sampled": c_sampled}
             if got:
                 rec.update(got[0])
+                if c_sampled:  # a sample of children leaves most parents "childless" by construction
+                    rec["childless_parents"] = None
                 mx = rec.get("max_children_per_parent")
                 rec["cardinality"] = ("many-to-many (parent key not unique)" if rec["parent_key_duplicates"]
                                       else "one-to-one" if mx == 1 else "one-to-many" if mx else "no matches")
@@ -389,7 +435,7 @@ class Profiler:
                     continue
                 nd = p.get("distinct") or 0
                 where = f"{t['schema']}.{t['table']}.{name}"
-                if 2 <= nd <= 20 and dtype in NUMERIC | TEXT | BOOLEAN:
+                if 2 <= nd <= 20 and (dtype in NUMERIC | TEXT | BOOLEAN or c.get("is_enum")):
                     top = p.get("top_values") or []
                     majority = top[0]["share"] if top else None
                     out.append({"problem": "classification", "column": where, "distinct": nd,

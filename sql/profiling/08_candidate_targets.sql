@@ -51,7 +51,9 @@ SELECT 'classification' AS problem_type, sch || '.' || tbl AS table_name, col AS
          ARRAY(SELECT mcv[i] || ' (' || round((mcf[i] * 100)::numeric, 1) || '%)'
                FROM generate_subscripts(mcv, 1) AS i ORDER BY i LIMIT 6), ', ') AS evidence
 FROM stats
-WHERE est_distinct BETWEEN 2 AND 20 AND data_type IN ('boolean','smallint','integer','bigint','text','character varying','character')
+WHERE est_distinct BETWEEN 2 AND 20
+  AND data_type IN ('boolean','smallint','integer','bigint','text','character varying','character',
+                    'USER-DEFINED')  -- USER-DEFINED here is almost always an enum, e.g. a status
 UNION ALL
 -- pg_stats splits values into most_common_vals (frequent) and histogram_bounds
 -- (the rest), so the true range spans BOTH arrays; reading the histogram alone

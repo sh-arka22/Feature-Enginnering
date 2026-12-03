@@ -30,6 +30,7 @@ from urllib.parse import unquote, urlparse
 
 import psycopg
 from dotenv import dotenv_values
+from psycopg.adapt import Loader
 
 ALIASES: dict[str, tuple[str, ...]] = {
     "host": ("PGHOST", "DB_HOST", "POSTGRES_HOST", "DATABASE_HOST", "SQL_HOST", "HOST"),
@@ -136,6 +137,30 @@ def _session_options(timeout_ms: int, read_only: bool) -> str:
     return " ".join(opts)
 
 
+class _LenientTextLoader(Loader):
+    """Decode text as UTF-8, replacing undecodable bytes instead of failing."""
+
+    def load(self, data):  # noqa: D401 - psycopg loader protocol
+        return bytes(data).decode("utf-8", "replace")
+
+
+def _decode_sql_ascii(conn: psycopg.Connection) -> None:
+    """Make a SQL_ASCII database return ``str`` rather than ``bytes``.
+
+    A database created with ``ENCODING 'SQL_ASCII'`` (still common on old
+    installations, and the default when a cluster is initialised under the C
+    locale) promises nothing about its bytes, so psycopg hands back raw
+    ``bytes`` for every text value. Comparisons such as ``SHOW ... = 'on'`` then
+    fail and JSON output breaks. We decode as UTF-8 and replace any stray byte
+    rather than crash; nothing is ever written back.
+    """
+    if conn.info.encoding != "ascii":  # psycopg reports SQL_ASCII as 'ascii'
+        return
+    for type_name in ("text", "varchar", "bpchar", "name", '"char"'):
+        conn.adapters.register_loader(type_name, _LenientTextLoader)
+    conn.adapters.register_loader(0, _LenientTextLoader)  # unknown types (e.g. enums) fall back to text
+
+
 def _connect(settings: DbSettings, *, read_only: bool, application_name: str) -> psycopg.Connection:
     kwargs = dict(host=settings.host, port=settings.port, dbname=settings.dbname, user=settings.user,
                   password=settings.password, application_name=application_name, connect_timeout=15,
@@ -151,6 +176,7 @@ def _connect(settings: DbSettings, *, read_only: bool, application_name: str) ->
         if read_only:
             conn.execute("SET default_transaction_read_only = on")
         conn.execute(f"SET statement_timeout = {int(settings.statement_timeout_ms)}")
+    _decode_sql_ascii(conn)
     return conn
 
 
@@ -170,12 +196,16 @@ def readonly_engine(settings: DbSettings, application_name: str = "fe-toolkit"):
     from sqlalchemy import create_engine
     from sqlalchemy.engine import URL
 
+    from sqlalchemy import event
+
     url = URL.create("postgresql+psycopg", username=settings.user, password=settings.password,
                      host=settings.host, port=settings.port, database=settings.dbname)
-    return create_engine(url, pool_pre_ping=True, connect_args={
+    engine = create_engine(url, pool_pre_ping=True, connect_args={
         "options": _session_options(settings.statement_timeout_ms, read_only=True),
         "application_name": application_name,
     })
+    event.listen(engine, "connect", lambda dbapi_conn, _record: _decode_sql_ascii(dbapi_conn))
+    return engine
 
 
 def connect_sandbox_writer(settings: DbSettings, application_name: str = "fe-twin-loader") -> psycopg.Connection:

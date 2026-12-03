@@ -7,8 +7,9 @@
 --   * coverage    days with data / days in the span: is the series continuous?
 --   * longest gap the biggest hole, which can break lag and rolling features
 --                 (a 7-day lag across a 10-day outage compares nothing with nothing)
---   * edges       rows in the first/last 30 days vs the median 30 days: a thin
---                 tail usually means partial extraction, not a real decline.
+--   * edges       rows in the first/last 30 days, read against 30 x the median
+--                 rows per active day: a thin tail usually means partial
+--                 extraction, not a real decline.
 -- A table qualifies as a time-series source when it has a timestamp with long
 -- span, high coverage and enough rows per day to aggregate.
 -- Run the output with \gexec.
@@ -27,6 +28,7 @@ SELECT format(
     'round(count(*)::numeric / nullif(b.last_day - b.first_day + 1, 0), 3) AS coverage_ratio, '
     'coalesce(max(g.gap) - 1, 0) AS longest_gap_days, sum(g.n) AS rows_with_date, '
     'round(avg(g.n), 1) AS avg_rows_per_active_day, '
+    'percentile_cont(0.5) WITHIN GROUP (ORDER BY g.n) AS median_rows_per_active_day, '
     'sum(g.n) FILTER (WHERE g.day < b.first_day + 30) AS rows_first_30d, '
     'sum(g.n) FILTER (WHERE g.day > b.last_day - 30) AS rows_last_30d '
     'FROM g CROSS JOIN b GROUP BY b.first_day, b.last_day',
